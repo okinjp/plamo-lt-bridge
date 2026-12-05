@@ -291,14 +291,39 @@ def _detect_heuristic(text):
     return None
 
 
+_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+_URL_STRIP_RE = re.compile(r"https?://\S+|www\.\S+")
+_SHORTCODE_STRIP_RE = re.compile(r":[a-zA-Z0-9_+-]+:")
+
+
+def _detection_sample(text):
+    """Text with markup, URLs and emoji shortcodes removed, for
+    detection only.
+
+    Callers pass post HTML through unchanged, so the raw string is full
+    of Latin tag/attribute/URL characters, and Fediverse prose carries
+    Latin emoji shortcodes (:honeymilktea:) on top.  On short posts
+    that noise outvotes the actual prose (a two-character Japanese post
+    with one link detects as English), so detection runs on the prose
+    alone.  Falls back to the raw text when nothing prose-like remains.
+    """
+    sample = _TAG_STRIP_RE.sub(" ", text)
+    sample = _URL_STRIP_RE.sub(" ", sample)
+    sample = _SHORTCODE_STRIP_RE.sub(" ", sample)
+    if any(ch.isalpha() for ch in sample):
+        return sample
+    return text
+
+
 def detect(text):
     """Detect the language of *text*; returns (code, confidence%) or None."""
     if not text or not text.strip():
         return None
-    result = _detect_fasttext(text)
+    sample = _detection_sample(text)
+    result = _detect_fasttext(sample)
     if result is not None:
         return result
-    return _detect_heuristic(text)
+    return _detect_heuristic(sample)
 
 
 def is_translatable(text):

@@ -383,6 +383,76 @@ class DetectFasttextFallbackTest(unittest.TestCase):
         self.assertEqual(code, "ja")
 
 
+class HashtagProtectionTest(unittest.TestCase):
+    def _translator(self):
+        from plamo_lt_bridge.engine import Translator
+
+        class StubClient:
+            def tokenize(self, text):
+                return max(1, len(text) // 4)
+
+            def chat(self, text, source, target, max_tokens):
+                # Simulates a model that translates every 猫 it sees,
+                # including the one inside a hashtag.
+                return text.replace("猫", "CAT")
+
+        return Translator(StubClient())
+
+    def test_hashtag_survives_translation(self):
+        out = self._translator().translate(
+            "猫が好きです #猫", "ja", "en")
+        self.assertEqual(out, "CATが好きです #猫")
+
+    def test_whitespace_mangled_placeholder_is_restored(self):
+        from plamo_lt_bridge.engine import Translator
+
+        class ManglingClient:
+            def tokenize(self, text):
+                return max(1, len(text) // 4)
+
+            def chat(self, text, source, target, max_tokens):
+                # Simulates the model inserting a space into the last
+                # placeholder (observed with a real model output).
+                return text.replace("__PLAMO_TAG_2__", "__ PLAMO_TAG_2__")
+
+        out = Translator(ManglingClient()).translate_html(
+            "<p>猫の写真</p>", "ja", "en")
+        self.assertEqual(out, "<p>猫の写真</p>")
+
+    def test_hashtag_survives_in_html(self):
+        out = self._translator().translate_html(
+            '<p>猫の写真 <a href="https://example.com/tags/neko">#猫</a></p>',
+            "ja", "en")
+        self.assertIn("#猫", out)
+        self.assertIn("CATの写真", out)
+        self.assertIn('href="https://example.com/tags/neko"', out)
+
+
+class DetectMarkupTest(unittest.TestCase):
+    def test_short_post_with_link_detects_prose_language(self):
+        from plamo_lt_bridge.detect import detect
+
+        html = ('<p><a href="https://example.com/only">'
+                "https://example.com/only</a> 見て</p>")
+        result = detect(html)
+        self.assertIsNotNone(result)
+        self.assertEqual(result[0], "ja")
+
+    def test_bare_url_does_not_outvote_prose(self):
+        from plamo_lt_bridge.detect import detect
+
+        result = detect("見て https://example.com/only")
+        self.assertIsNotNone(result)
+        self.assertEqual(result[0], "ja")
+
+    def test_emoji_shortcodes_do_not_outvote_prose(self):
+        from plamo_lt_bridge.detect import detect
+
+        result = detect("見て :honeymilktea: :blobcat_happy: :pudding:")
+        self.assertIsNotNone(result)
+        self.assertEqual(result[0], "ja")
+
+
 class DetectTest(unittest.TestCase):
     def test_japanese(self):
         self.assertEqual(detect_mod.detect("今日はいい天気ですね")[0], "ja")

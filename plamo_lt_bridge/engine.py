@@ -19,6 +19,23 @@ _SEGMENT_RE = re.compile(r"[^。．.!?！？\n]*[。．.!?！？]+|\n+|[^。．.
 _TAG_RE = re.compile(r"<[^>]+>")
 _PLACEHOLDER = "__PLAMO_TAG_{}__"
 
+# Hashtags are identifiers, not prose: parking them keeps the model
+# from translating the tag text (the link target in HTML posts is the
+# href, which is parked with the tag; the visible #tag must stay as
+# written or the post no longer shows the tag its author chose).
+_HASHTAG_RE = re.compile(r"#[\w-]+")
+_KEEP_PLACEHOLDER = "__PLAMO_KEEP_{}__"
+
+
+def _placeholder_re(kind, index):
+    """Regex matching a placeholder even when the model inserted
+    whitespace into it (observed: '__ PLAMO_TAG_5__')."""
+    return re.compile(r"__\s*PLAMO_" + kind + r"_" + str(index) + r"\s*__")
+
+
+def _leftover_re(kind):
+    return re.compile(r"__\s*PLAMO_" + kind + r"_\d+\s*__")
+
 
 class EngineError(Exception):
     pass
@@ -115,6 +132,22 @@ class Translator:
     def translate(self, text, source_plamo, target_plamo):
         if not text:
             return text
+        keeps = []
+
+        def park_keep(match):
+            keeps.append(match.group(0))
+            return _KEEP_PLACEHOLDER.format(len(keeps) - 1)
+
+        parked = _HASHTAG_RE.sub(park_keep, text)
+        out = self._translate_parked(parked, source_plamo, target_plamo)
+        for i, keep in enumerate(keeps):
+            out = _placeholder_re("KEEP", i).sub(keep, out)
+        # Same policy as for tags: a placeholder the model dropped is
+        # not worth a retry; strip any mangled KEEP leftovers.  TAG
+        # placeholders belong to translate_html and pass through.
+        return _leftover_re("KEEP").sub("", out)
+
+    def _translate_parked(self, text, source_plamo, target_plamo):
         in_tokens = self.client.tokenize(text)
         if in_tokens <= self.input_budget:
             return self._translate_chunk(text, source_plamo, target_plamo)
@@ -145,19 +178,9 @@ class Translator:
 
         parked = _TAG_RE.sub(park, html)
         translated = self.translate(parked, source_plamo, target_plamo)
-        missing = [
-            i for i in range(len(tags)) if _PLACEHOLDER.format(i) not in translated
-        ]
-        if missing:
-            # The model dropped or mangled a placeholder.  Retrying rarely
-            # helps; fall back to returning the translated text with the
-            # surviving tags restored and the lost ones re-inserted at the
-            # end of the nearest paragraph is over-engineering -- instead
-            # restore what survived and drop the lost tags' markers.
-            for i in range(len(tags)):
-                translated = translated.replace(_PLACEHOLDER.format(i), tags[i])
-            translated = re.sub(r"__PLAMO_TAG_\d+__", "", translated)
-            return translated
         for i, tag in enumerate(tags):
-            translated = translated.replace(_PLACEHOLDER.format(i), tag)
-        return translated
+            translated = _placeholder_re("TAG", i).sub(
+                lambda _m, tag=tag: tag, translated)
+        # A placeholder the model dropped entirely cannot be restored;
+        # strip any mangled leftovers rather than leaking them.
+        return _leftover_re("TAG").sub("", translated)
