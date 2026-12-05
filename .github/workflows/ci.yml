@@ -22,9 +22,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Build image (no push)
+      - name: Build small image (no push)
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: false
+          load: true
+          tags: plamo-lt-bridge:ci-small
+      - name: Build standard image on top of it (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.fasttext
+          build-args: |
+            BASE=plamo-lt-bridge:ci-small
+          load: true
           tags: plamo-lt-bridge:ci
+      - name: Smoke test fastText detection
+        run: |
+          docker run --rm --entrypoint python3 plamo-lt-bridge:ci -c "
+          from plamo_lt_bridge.detect import _detect_fasttext
+          r = _detect_fasttext('今日はいい天気ですね。明日は友達と海に行く予定です。')
+          assert r is not None and r[0] == 'ja', r
+          print('fastText detection OK:', r)
+          "

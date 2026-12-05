@@ -40,7 +40,12 @@ def _detect_fasttext(text):
     sample = " ".join(text.split())[:1000]
     if not sample:
         return None
-    labels, probs = model.predict(sample, k=1)
+    try:
+        labels, probs = model.predict(sample, k=1)
+    except Exception:
+        # A broken fastText install (e.g. numpy 2.x vs fastText 0.9.3)
+        # must not break detection: fall back to the heuristic.
+        return None
     if not labels:
         return None
     code = labels[0].replace("__label__", "")

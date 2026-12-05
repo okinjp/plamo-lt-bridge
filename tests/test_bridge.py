@@ -366,6 +366,23 @@ class DetectCjkTest(unittest.TestCase):
         self.assertEqual(code, "zh-Hans")
 
 
+class DetectFasttextFallbackTest(unittest.TestCase):
+    def test_broken_fasttext_falls_back_to_heuristic(self):
+        from plamo_lt_bridge import detect as d
+
+        class BrokenModel:
+            def predict(self, sample, k=1):
+                raise ValueError("numpy copy error")
+
+        original = d._load_fasttext
+        d._load_fasttext = lambda: BrokenModel()
+        try:
+            code, _ = d.detect("今日はいい天気ですね。明日は友達と海に行く予定です。")
+        finally:
+            d._load_fasttext = original
+        self.assertEqual(code, "ja")
+
+
 class DetectTest(unittest.TestCase):
     def test_japanese(self):
         self.assertEqual(detect_mod.detect("今日はいい天気ですね")[0], "ja")

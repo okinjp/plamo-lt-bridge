@@ -21,12 +21,18 @@ docker compose -f examples/docker-compose.yml up -d
 
 モデルはイメージに含まれていません。初回起動時に公式配布元（Hugging Face の pfnet リポジトリ）から取得し、ボリュームに保存します。2回目以降の起動では再取得しません。
 
-ビルド済みのイメージは `ghcr.io/okinjp/plamo-lt-bridge` が利用可能です。
+ビルド済みのイメージは `ghcr.io/okinjp/plamo-lt-bridge` が利用可能です。イメージは2種類あります。
 
-イメージを手元でビルドする場合は次のとおりです。
+| 種類 | タグ | 内容 |
+|---|---|---|
+| 標準 | `latest`、`<バージョン>` | fastText と言語判定モデル（lid.176.ftz）を同梱 |
+| 軽量 | `latest-small`、`<バージョン>-small` | fastText なし。言語判定は文字種とストップワードによる判定のみ |
+
+イメージを手元でビルドする場合は次のとおりです。標準イメージは軽量イメージを土台にするため、先に軽量イメージをビルドします。
 
 ```bash
-docker build -t plamo-lt-bridge .
+docker build -t plamo-lt-bridge-small .
+docker build -f Dockerfile.fasttext --build-arg BASE=plamo-lt-bridge-small -t plamo-lt-bridge .
 docker run -d -p 8080:8080 -v plamo-models:/models plamo-lt-bridge
 ```
 
@@ -95,7 +101,7 @@ LibreTranslate との相違点は次のとおりです。
 | `PLAMO_LT_REQ_LIMIT` | `-1`（無制限） | キーなしの場合の1分あたりリクエスト数 |
 | `PLAMO_LT_QUEUE_MAX` | `8` | 待ち行列の上限。超過時は 503 を返します |
 | `PLAMO_LT_TIMEOUT` | `180` | 1リクエストの制限時間（秒） |
-| `PLAMO_LT_FASTTEXT_MODEL` | なし | lid.176.ftz のパス（任意） |
+| `PLAMO_LT_FASTTEXT_MODEL` | なし（標準イメージでは同梱モデルを指定済み） | lid.176.ftz のパス（任意） |
 
 ### API キーの発行と制限の変更
 
