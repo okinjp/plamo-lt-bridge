@@ -39,6 +39,16 @@ def _int_env(name, default):
         return default
 
 
+def _float_env(name, default):
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
 def _bool_env(name, default=False):
     raw = os.environ.get(name)
     if raw is None:
@@ -85,6 +95,7 @@ class Config:
     queue_max: int = 8
     timeout: int = 180
     frontend_timeout: int = 500
+    keepalive_interval: float = 4.0
 
     @classmethod
     def from_env(cls):
@@ -101,6 +112,7 @@ class Config:
             queue_max=_int_env("PLAMO_LT_QUEUE_MAX", 8),
             timeout=_int_env("PLAMO_LT_TIMEOUT", 180),
             frontend_timeout=_int_env("PLAMO_LT_FRONTEND_TIMEOUT", 500),
+            keepalive_interval=_float_env("PLAMO_LT_KEEPALIVE_INTERVAL", 4.0),
         )
         env_keys = {}
         raw = os.environ.get("PLAMO_LT_API_KEYS", "")

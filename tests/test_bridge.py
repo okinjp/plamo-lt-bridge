@@ -195,6 +195,60 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(body["detectedLanguage"]["confidence"], 0.0)
 
 
+class KeepaliveTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import time as _time
+
+        class SlowTranslator(FakeTranslator):
+            def translate(self, text, source, target):
+                _time.sleep(1.2)
+                return super().translate(text, source, target)
+
+        cfg = Config()
+        cfg.keepalive_interval = 0.2
+        bridge = Bridge.__new__(Bridge)
+        bridge.cfg = cfg
+        bridge.client = FakeClient()
+        bridge.translator = SlowTranslator()
+        from plamo_lt_bridge.app import InferenceGate, RateLimiter
+
+        bridge.limiter = RateLimiter()
+        bridge.gate = InferenceGate(cfg.queue_max)
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge))
+        cls.port = cls.server.server_address[1]
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def test_slow_response_streams_whitespace_then_json(self):
+        import http.client
+        import time as _time
+
+        body = json.dumps(
+            {"q": "hello", "source": "en", "target": "ja", "format": "text"})
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        started = _time.time()
+        conn.request("POST", "/translate", body,
+                     {"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.getheader("Transfer-Encoding"), "chunked")
+        first = resp.read(1)
+        first_byte_at = _time.time() - started
+        self.assertEqual(first, b" ")
+        # The first byte arrives long before the 1.2s translation ends.
+        self.assertLess(first_byte_at, 1.0)
+        rest = resp.read()
+        total = _time.time() - started
+        self.assertGreaterEqual(total, 1.2)
+        parsed = json.loads(first + rest)  # leading whitespace is legal
+        self.assertEqual(parsed["translatedText"], "[ja]hello[/ja]")
+        conn.close()
+
+
 class KeysFileTest(unittest.TestCase):
     def test_empty_keys_file_still_rejects_unknown_keys(self):
         import tempfile

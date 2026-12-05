@@ -298,6 +298,73 @@ def make_handler(bridge: Bridge):
                 flush=True,
             )
 
+        def _handle_slow_ok(self, func):
+            """Like _handle, but a slow request keeps the client alive.
+
+            Some clients (Mastodon's HTTP layer) give up when no bytes
+            arrive for ~10 seconds, while a translation can take much
+            longer.  If the result is not ready within the keepalive
+            interval, the response switches to chunked streaming and
+            sends a single space every interval until it is: leading
+            whitespace is legal JSON, so parsers (jq, Oj, Python, ...)
+            read the final body unchanged.  Fast results - including
+            every validation error - keep the normal buffered response
+            and its real status code; only a slow *failure* degrades to
+            a 200 with an error body, which clients already treat as a
+            failed translation.
+            """
+            started = time.time()
+            box = {}
+
+            def run():
+                try:
+                    box["result"] = func()
+                except ApiError as e:
+                    box["result"] = (e.status, {"error": e.message}, "")
+                except EngineError as e:
+                    box["result"] = (500, {"error": str(e)}, "")
+                except Exception as e:  # last-resort guard
+                    box["result"] = (500, {"error": f"Internal error: {e}"}, "")
+
+            worker = threading.Thread(target=run, daemon=True)
+            worker.start()
+            interval = max(0.5, cfg.keepalive_interval)
+            worker.join(interval)
+            if not worker.is_alive():
+                status, obj, note = box["result"]
+                self._send_json(status, obj)
+            else:
+                status, obj, note = self._stream_result(worker, box, interval)
+            ms = int((time.time() - started) * 1000)
+            print(
+                f"{self.command} {urllib.parse.urlparse(self.path).path} "
+                f"-> {status} {ms}ms {note}",
+                flush=True,
+            )
+
+        def _stream_result(self, worker, box, interval):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            try:
+                while worker.is_alive():
+                    self.wfile.write(b"1\r\n \r\n")
+                    self.wfile.flush()
+                    worker.join(interval)
+            except (BrokenPipeError, ConnectionResetError):
+                return 0, {}, "client disconnected"
+            status, obj, note = box["result"]
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            try:
+                self.wfile.write(b"%x\r\n" % len(body))
+                self.wfile.write(body + b"\r\n")
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return 0, {}, "client disconnected"
+            return status, obj, note
+
         # -- routes -----------------------------------------------------
 
         def do_GET(self):
@@ -314,7 +381,10 @@ def make_handler(bridge: Bridge):
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path
             if path == "/translate":
-                self._handle(self._translate)
+                if cfg.keepalive_interval > 0:
+                    self._handle_slow_ok(self._translate)
+                else:
+                    self._handle(self._translate)
             elif path == "/detect":
                 self._handle(self._detect)
             elif path == "/suggest":
