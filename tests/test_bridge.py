@@ -344,6 +344,28 @@ class KeyImportTest(unittest.TestCase):
             read_libretranslate_keys(path)
 
 
+class DetectCjkTest(unittest.TestCase):
+    def test_kanji_heavy_japanese_with_tomodachi(self):
+        # 達 is a traditional-Chinese marker, but the kana in the text
+        # make it Japanese (regression: this returned zh-Hant).
+        from plamo_lt_bridge.detect import detect
+
+        code, _ = detect("今日はいい天気ですね。明日は友達と海に行く予定です。")
+        self.assertEqual(code, "ja")
+
+    def test_traditional_chinese(self):
+        from plamo_lt_bridge.detect import detect
+
+        code, _ = detect("我們的朋友已經到達了")
+        self.assertEqual(code, "zh-Hant")
+
+    def test_simplified_chinese(self):
+        from plamo_lt_bridge.detect import detect
+
+        code, _ = detect("我们的朋友已经到达了")
+        self.assertEqual(code, "zh-Hans")
+
+
 class DetectTest(unittest.TestCase):
     def test_japanese(self):
         self.assertEqual(detect_mod.detect("今日はいい天気ですね")[0], "ja")

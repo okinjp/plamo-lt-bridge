@@ -169,12 +169,15 @@ def _detect_heuristic(text):
     if script == "hangul":
         return "ko", 99.0
     if script == "han":
+        # Kana anywhere in a han-majority text means Japanese: Chinese
+        # text never contains kana, while Japanese kanji overlap with
+        # the traditional-marker set (e.g. 達 in 友達).
+        if counts.get("kana"):
+            return "ja", 95.0
         trad = sum(1 for ch in text if ch in _TRADITIONAL_MARKERS)
         simp = sum(1 for ch in text if ch in _SIMPLIFIED_MARKERS)
         if trad > simp:
             return "zh-Hant", 90.0
-        if counts.get("kana"):
-            return "ja", 95.0
         return "zh-Hans", 90.0
     if script == "hebrew":
         return "he", 95.0
