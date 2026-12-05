@@ -49,3 +49,6 @@ jobs:
           assert r is not None and r[0] == 'ja', r
           print('fastText detection OK:', r)
           "
+          docker run --rm --entrypoint python3 plamo-lt-bridge:ci \
+            /app/bench.py --help > /dev/null
+          echo "bundled bench OK"
