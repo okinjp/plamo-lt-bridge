@@ -25,8 +25,10 @@ FROM ${BASE}
 
 COPY --from=ftbuild /wheels /tmp/wheels
 COPY --from=ftbuild /lid.176.ftz /opt/fasttext/lid.176.ftz
+# --no-deps: fastText also declares pybind11 and setuptools, but those
+# are build-time only; the runtime needs just fastText and numpy.
 RUN pip install --no-cache-dir --no-index --find-links /tmp/wheels \
-      fasttext numpy \
+      --no-deps fasttext numpy \
  && rm -rf /tmp/wheels \
  && find /usr/local/lib/python3.12/site-packages/numpy \
       -type d -name tests -prune -exec rm -rf {} +
