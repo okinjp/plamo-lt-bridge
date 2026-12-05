@@ -1,9 +1,10 @@
 # plamo-lt-bridge with fastText language detection (the standard image).
 #
-# Multi-stage: the first stage builds the fastText wheel (PyPI has no
-# Linux wheels for it, so it compiles from source) and fetches the
+# Detection runs through the fastText CLI binary (C++, no numpy), kept
+# resident by the bridge as a small helper pool.  Multi-stage: the first
+# stage builds the CLI from the fasttext 0.9.3 sdist and fetches the
 # language-identification model.  The final stage is the -small image
-# plus those artifacts; nothing else changes.
+# plus those two artifacts; nothing else changes.
 ARG BASE=ghcr.io/okinjp/plamo-lt-bridge:latest-small
 FROM python:3.12-slim AS ftbuild
 
@@ -11,26 +12,24 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends g++ curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
-# fastText builds from source; its dependency wheels land in /wheels
-# too, so the final stage installs without a compiler or index.
-# numpy is constrained below 2: fastText 0.9.3 calls
-# np.array(copy=False), which raises on numpy 2.x.
-RUN printf "numpy<2\n" > /tmp/constraints.txt \
- && pip wheel --no-cache-dir --constraint /tmp/constraints.txt \
-      --wheel-dir /wheels fasttext==0.9.3 \
+# Build the CLI directly from the sdist sources.  No -march=native:
+# the image is multi-arch (amd64/arm64) and the binary must stay
+# portable.  libstdc++/libgcc are linked statically so the runtime
+# image needs no extra packages (it only guarantees libc/libm).
+RUN mkdir -p /tmp/ftsrc \
+ && curl -fL --retry 5 -o /tmp/ftsrc/fasttext-0.9.3.tar.gz \
+      "https://files.pythonhosted.org/packages/9f/3b/9a10b95eaf565358339162848863197c3f0a29b540ca22b2951df2d66a48/fasttext-0.9.3.tar.gz" \
+ && tar xzf /tmp/ftsrc/fasttext-0.9.3.tar.gz -C /tmp/ftsrc \
+ && cd /tmp/ftsrc/fasttext-0.9.3 \
+ && g++ -pthread -std=c++17 -O3 -funroll-loops -DNDEBUG \
+      -static-libstdc++ -static-libgcc -Isrc src/*.cc -o /fasttext \
  && curl -fL --retry 5 -o /lid.176.ftz \
       "https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.ftz"
 
 FROM ${BASE}
 
-COPY --from=ftbuild /wheels /tmp/wheels
+COPY --from=ftbuild /fasttext /opt/fasttext/fasttext
 COPY --from=ftbuild /lid.176.ftz /opt/fasttext/lid.176.ftz
-# --no-deps: fastText also declares pybind11 and setuptools, but those
-# are build-time only; the runtime needs just fastText and numpy.
-RUN pip install --no-cache-dir --no-index --find-links /tmp/wheels \
-      --no-deps fasttext numpy \
- && rm -rf /tmp/wheels \
- && find /usr/local/lib/python3.12/site-packages/numpy \
-      -type d -name tests -prune -exec rm -rf {} +
 
-ENV PLAMO_LT_FASTTEXT_MODEL=/opt/fasttext/lid.176.ftz
+ENV PLAMO_LT_FASTTEXT_MODEL=/opt/fasttext/lid.176.ftz \
+    PLAMO_LT_FASTTEXT_BIN=/opt/fasttext/fasttext

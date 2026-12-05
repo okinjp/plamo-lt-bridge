@@ -18,6 +18,11 @@ an operator moving from LibreTranslate finds familiar knobs:
   PLAMO_LT_TIMEOUT                  per-request timeout seconds (default 180)
   PLAMO_LT_FRONTEND_TIMEOUT         value reported in /frontend/settings
   PLAMO_LT_FASTTEXT_MODEL           path to lid.176.ftz (optional)
+  PLAMO_LT_FASTTEXT_BIN             path to the fasttext CLI binary
+                                    (optional; CLI detection pool is
+                                    used instead of the Python package)
+  PLAMO_LT_FASTTEXT_WORKERS         resident CLI processes (default 4,
+                                    clamped to 1..32)
 """
 import json
 import os

@@ -33,12 +33,48 @@ def _load_fasttext():
     return _fasttext_model
 
 
-def _detect_fasttext(text):
-    model = _load_fasttext()
-    if model is None:
+_cli_failed = False
+
+
+def _detect_fasttext_cli(sample):
+    """CLI path: PLAMO_LT_FASTTEXT_BIN set -> resident helper pool.
+
+    Returns (label, prob) raw, or None to fall through to the Python
+    path / heuristic, mirroring the broken-install fallback.
+    """
+    global _cli_failed
+    if _cli_failed:
         return None
+    bin_path = os.environ.get("PLAMO_LT_FASTTEXT_BIN", "")
+    model_path = os.environ.get("PLAMO_LT_FASTTEXT_MODEL", "")
+    if not bin_path or not os.path.exists(bin_path):
+        return None
+    if not model_path or not os.path.exists(model_path):
+        return None
+    try:
+        from .ftcli import get_pool
+
+        result = get_pool(bin_path, model_path).predict(sample)
+    except Exception:
+        _cli_failed = True
+        return None
+    if result is None:
+        _cli_failed = True
+        return None
+    label, prob = result
+    return label.replace("__label__", ""), prob
+
+
+def _detect_fasttext(text):
     sample = " ".join(text.split())[:1000]
     if not sample:
+        return None
+    cli = _detect_fasttext_cli(sample)
+    if cli is not None:
+        code, prob = cli
+        return _map_fasttext_code(code, prob, sample)
+    model = _load_fasttext()
+    if model is None:
         return None
     try:
         labels, probs = model.predict(sample, k=1)
@@ -49,6 +85,10 @@ def _detect_fasttext(text):
     if not labels:
         return None
     code = labels[0].replace("__label__", "")
+    return _map_fasttext_code(code, float(probs[0]), sample)
+
+
+def _map_fasttext_code(code, prob, text=""):
     # fastText uses its own codes; map the ones that differ from ours.
     mapping = {"zh": "zh-Hans", "zh-cn": "zh-Hans", "zh-tw": "zh-Hant",
                "fil": "tl", "jw": "jv", "nb": "no"}
@@ -58,7 +98,15 @@ def _detect_fasttext(text):
     canon = normalize(code)
     if canon is None:
         return None
-    return canon, round(float(probs[0]) * 100.0, 1)
+    if canon == "zh-Hans" and text:
+        # lid.176 has a single Chinese label, so Hans/Hant is decided
+        # here by the traditional/simplified marker characters, the
+        # same evidence the heuristic uses.
+        trad = sum(1 for ch in text if ch in _TRADITIONAL_MARKERS)
+        simp = sum(1 for ch in text if ch in _SIMPLIFIED_MARKERS)
+        if trad > simp:
+            canon = "zh-Hant"
+    return canon, round(min(1.0, float(prob)) * 100.0, 1)
 
 
 # --- heuristic fallback -------------------------------------------------
