@@ -166,6 +166,15 @@ python3 bench/bench.py \
 
 スレッド数を変えながら標準ケースを翻訳し、所要時間とメモリ使用量を測定したうえで、「専用配置」「相乗り配置」「低メモリ配置」の推奨値を出力します。ARM 環境では Q4\_0 が Q4\_K\_M より高速な場合があるため、`--models` に複数のファイルを指定すると量子化形式の比較も行います。ベンチマークは llama-server に直接リクエストして測定します。
 
+Docker イメージにもベンチマークが同梱されています。compose で運用している場合は、サービスを止めてから次のコマンドで実行できます。結果は画面に表示されるだけで、ファイルには保存されません。
+
+```bash
+docker compose run --rm --entrypoint python3 plamo-lt-bridge /app/bench.py \
+  --llama-server /opt/llama/llama-server \
+  --models /models/plamo-3-translate-0.8b-Q4_K_M.gguf \
+  --no-save
+```
+
 推論は1件ずつ直列に処理します。同時リクエストは待ち行列（既定8件）に入り、上限を超えると 503 を返します。1リクエストの制限時間は既定で180秒です。待ち行列の上限と制限時間は `PLAMO_LT_QUEUE_MAX` と `PLAMO_LT_TIMEOUT` で変更できます。
 
 注意: 0.8B モデルは、プロセスが常駐できるメモリが約400MBを下回ると生成速度が5〜7倍に低下します。zram は超過分の受け皿としては有効ですが、常駐メモリの代替にはなりません。

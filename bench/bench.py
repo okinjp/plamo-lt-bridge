@@ -15,7 +15,8 @@ Usage:
   python3 bench.py --llama-server /path/to/llama-server \
       --models model-Q4_K_M.gguf[,model-Q4_0.gguf] [--threads 1,2,4]
 
-Results are printed as a table and also written to bench-results.json.
+Results are printed as a table and also written to bench-results.json
+(unless --no-save is given).
 """
 import argparse
 import json
@@ -175,6 +176,8 @@ def main():
     ap.add_argument("--port", type=int, default=18100)
     ap.add_argument("--ctx", type=int, default=8192)
     ap.add_argument("--out", default="bench-results.json")
+    ap.add_argument("--no-save", action="store_true",
+                    help="print results only, do not write the JSON file")
     args = ap.parse_args()
 
     cpus = os.cpu_count() or 1
@@ -211,10 +214,12 @@ def main():
         print()
         print(recommend(results, cpus, total_mem_mb))
 
-    with open(args.out, "w") as fh:
-        json.dump({"machine": platform.machine(), "cpus": cpus,
-                   "mem_mb": total_mem_mb, "results": all_results}, fh, indent=2)
-    print(f"\nwrote {args.out}")
+    if not args.no_save:
+        with open(args.out, "w") as fh:
+            json.dump({"machine": platform.machine(), "cpus": cpus,
+                       "mem_mb": total_mem_mb, "results": all_results},
+                      fh, indent=2)
+        print(f"\nwrote {args.out}")
 
 
 if __name__ == "__main__":

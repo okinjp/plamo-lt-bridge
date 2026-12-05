@@ -1,6 +1,7 @@
 # plamo-lt-bridge: LibreTranslate-compatible API on PLaMo 3 Translate.
 #
-# The image contains the bridge and llama.cpp only.  The model is NOT in
+# The image contains the bridge, llama.cpp and the bench script.  The
+# model is NOT in
 # the image (size, and the PLaMo Community License): the entrypoint
 # downloads it from the official Hugging Face repository on first start
 # and keeps it in the /models volume.
@@ -43,6 +44,7 @@ RUN set -e; \
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY plamo_lt_bridge ./plamo_lt_bridge
+COPY bench/bench.py ./bench.py
 RUN pip install --no-cache-dir .
 
 COPY docker/entrypoint.sh /entrypoint.sh
