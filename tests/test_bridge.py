@@ -1,0 +1,322 @@
+"""Unit tests for plamo-lt-bridge.
+
+The llama-server is replaced with a stub, so these run anywhere:
+    python3 -m unittest discover -s tests -v
+"""
+import json
+import os
+import sys
+import threading
+import unittest
+import urllib.request
+import urllib.error
+from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from plamo_lt_bridge import detect as detect_mod
+from plamo_lt_bridge.app import Bridge, make_handler
+from plamo_lt_bridge.config import Config, KeyInfo
+from plamo_lt_bridge.languages import normalize
+
+
+class FakeTranslator:
+    """Echo-style translator: wraps text with the target language code."""
+
+    def translate(self, text, source, target):
+        return f"[{target}]{text}[/{target}]"
+
+    def translate_html(self, text, source, target):
+        # Reuse the real placeholder machinery against the fake chunk path.
+        from plamo_lt_bridge.engine import Translator
+
+        class FakeClient:
+            def tokenize(self, t):
+                return max(1, len(t) // 2)
+
+            def chat(self, content, s, t, max_tokens):
+                return f"[{t}]{content}[/{t}]"
+
+        real = Translator(FakeClient())
+        return real.translate_html(text, source, target)
+
+
+class FakeClient:
+    def health(self):
+        return True
+
+
+def start_server(cfg):
+    bridge = Bridge.__new__(Bridge)
+    bridge.cfg = cfg
+    bridge.client = FakeClient()
+    bridge.translator = FakeTranslator()
+    from plamo_lt_bridge.app import InferenceGate, RateLimiter
+
+    bridge.limiter = RateLimiter()
+    bridge.gate = InferenceGate(cfg.queue_max)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, server.server_address[1]
+
+
+def call(port, method, path, payload=None, headers=None):
+    data = None
+    hdrs = dict(headers or {})
+    if payload is not None:
+        data = json.dumps(payload).encode()
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}", data=data, headers=hdrs, method=method
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode())
+
+
+class BridgeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cfg = Config()
+        cfg.char_limit = 10
+        cfg.api_keys = {"goodkey": KeyInfo(char_limit=10000, req_limit=-1)}
+        cls.server, cls.port = start_server(cfg)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def test_languages(self):
+        status, body = call(self.port, "GET", "/languages")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body), 53)
+        codes = [entry["code"] for entry in body]
+        self.assertIn("zh-Hans", codes)
+        self.assertIn("zh-Hant", codes)
+
+    def test_settings(self):
+        status, body = call(self.port, "GET", "/frontend/settings")
+        self.assertEqual(status, 200)
+        self.assertFalse(body["filesTranslation"])
+        self.assertEqual(body["supportedFilesFormat"], [])
+        self.assertTrue(body["apiKeys"])
+
+    def test_missing_param(self):
+        status, body = call(self.port, "POST", "/translate", {"source": "ja"})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "Invalid request: missing q parameter")
+
+    def test_char_limit_no_key(self):
+        status, body = call(
+            self.port,
+            "POST",
+            "/translate",
+            {"q": "これは10文字を超える文章です", "source": "ja", "target": "en"},
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("exceeds text limit (10)", body["error"])
+
+    def test_invalid_key(self):
+        status, body = call(
+            self.port,
+            "POST",
+            "/translate",
+            {"q": "hi", "source": "en", "target": "ja", "api_key": "nope"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(body["error"], "Invalid API key")
+
+    def test_key_bypasses_limit_with_own_limit(self):
+        status, body = call(
+            self.port,
+            "POST",
+            "/translate",
+            {
+                "q": "これは10文字を超える文章です",
+                "source": "ja",
+                "target": "en",
+                "api_key": "goodkey",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("[en]", body["translatedText"])
+
+    def test_unsupported_language(self):
+        status, body = call(
+            self.port,
+            "POST",
+            "/translate",
+            {"q": "hi", "source": "xx", "target": "en", "api_key": "goodkey"},
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "xx is not supported")
+
+    def test_auto_detect_adds_detected_language(self):
+        status, body = call(
+            self.port,
+            "POST",
+            "/translate",
+            {
+                "q": "これはテストです",
+                "source": "auto",
+                "target": "en",
+                "api_key": "goodkey",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["detectedLanguage"]["language"], "ja")
+
+    def test_batch(self):
+        status, body = call(
+            self.port,
+            "POST",
+            "/translate",
+            {
+                "q": ["おはよう", "ありがとう"],
+                "source": "ja",
+                "target": "en",
+                "api_key": "goodkey",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body["translatedText"]), 2)
+
+    def test_non_translatable_passthrough(self):
+        status, body = call(
+            self.port,
+            "POST",
+            "/translate",
+            {"q": "12345", "source": "auto", "target": "ja", "api_key": "goodkey"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["translatedText"], "12345")
+        self.assertEqual(body["detectedLanguage"]["confidence"], 0.0)
+
+
+class KeysFileTest(unittest.TestCase):
+    def test_empty_keys_file_still_rejects_unknown_keys(self):
+        import tempfile
+
+        from plamo_lt_bridge.app import ApiError, Bridge
+
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False
+        ) as fh:
+            fh.write("{}")
+            path = fh.name
+        cfg = Config()
+        cfg.api_keys_file = path
+        bridge = Bridge.__new__(Bridge)
+        bridge.cfg = cfg
+        bridge._keys_lock = threading.Lock()
+        bridge._keys_mtime = None
+        with self.assertRaises(ApiError) as ctx:
+            bridge.check_access("somekey", "127.0.0.1")
+        self.assertEqual(ctx.exception.status, 403)
+
+    def test_keygen_appends_and_bridge_picks_it_up(self):
+        import tempfile
+
+        from plamo_lt_bridge.__main__ import _keygen
+        from plamo_lt_bridge.app import Bridge
+
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False
+        ) as fh:
+            fh.write("{}")
+            path = fh.name
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = _keygen(["--keys-file", path, "--char-limit", "1234"])
+        self.assertEqual(rc, 0)
+        key = buf.getvalue().strip().splitlines()[-1]
+        cfg = Config()
+        cfg.api_keys_file = path
+        from plamo_lt_bridge.config import load_keys_file
+
+        cfg.api_keys = load_keys_file(path)
+        bridge = Bridge.__new__(Bridge)
+        bridge.cfg = cfg
+        bridge._keys_lock = threading.Lock()
+        bridge._keys_mtime = None
+        info = bridge.check_access(key, "127.0.0.1")
+        self.assertIsNotNone(info)
+        self.assertEqual(info.char_limit, 1234)
+
+
+class ReloadTest(unittest.TestCase):
+    def test_forced_reload_ignores_mtime(self):
+        import tempfile
+
+        from plamo_lt_bridge.app import ApiError, Bridge
+
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False
+        ) as fh:
+            fh.write('{"keyone": {"char_limit": 100}}')
+            path = fh.name
+        cfg = Config()
+        cfg.api_keys_file = path
+        from plamo_lt_bridge.config import load_keys_file
+
+        cfg.api_keys = load_keys_file(path)
+        bridge = Bridge.__new__(Bridge)
+        bridge.cfg = cfg
+        bridge._keys_lock = threading.Lock()
+        bridge._keys_mtime = None
+        bridge._maybe_reload_keys()
+        self.assertIn("keyone", cfg.api_keys)
+
+        # Replace the contents but restore the old mtime: the automatic
+        # check must miss it, the forced reload must not.
+        st = os.stat(path)
+        with open(path, "w") as fh:
+            fh.write('{"keytwo": {"char_limit": 200}}')
+        os.utime(path, (st.st_atime, st.st_mtime))
+        bridge._maybe_reload_keys()
+        self.assertNotIn("keytwo", cfg.api_keys)
+        count = bridge.reload_keys()
+        self.assertEqual(count, 1)
+        self.assertIn("keytwo", cfg.api_keys)
+        self.assertNotIn("keyone", cfg.api_keys)
+
+
+class DetectTest(unittest.TestCase):
+    def test_japanese(self):
+        self.assertEqual(detect_mod.detect("今日はいい天気ですね")[0], "ja")
+
+    def test_korean(self):
+        self.assertEqual(detect_mod.detect("안녕하세요, 오늘은 좋은 날씨입니다")[0], "ko")
+
+    def test_traditional_chinese(self):
+        self.assertEqual(
+            detect_mod.detect("這是我們的學習計畫，謝謝你們")[0], "zh-Hant"
+        )
+
+    def test_french(self):
+        self.assertEqual(
+            detect_mod.detect("Bonjour, ceci est un test pour la détection")[0], "fr"
+        )
+
+    def test_russian(self):
+        self.assertEqual(
+            detect_mod.detect("Это небольшой тест для определения языка")[0], "ru"
+        )
+
+
+class LanguageCodeTest(unittest.TestCase):
+    def test_normalize(self):
+        self.assertEqual(normalize("zh-hans"), "zh-Hans")
+        self.assertEqual(normalize("ZH-HANT"), "zh-Hant")
+        self.assertEqual(normalize("zh"), "zh-Hans")
+        self.assertEqual(normalize("zh-TW"), "zh-Hant")
+        self.assertIsNone(normalize("xx"))
+
+
+if __name__ == "__main__":
+    unittest.main()

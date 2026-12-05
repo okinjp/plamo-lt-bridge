@@ -1,0 +1,33 @@
+# plamo-lt-bridge with Docker Compose.
+#
+#   docker compose up -d
+#
+# The model is downloaded on first start into the plamo-models volume
+# (about 0.6 GB for the default 0.8B Q4_K_M) and reused afterwards.
+services:
+  plamo-lt-bridge:
+    image: ghcr.io/okinjp/plamo-lt-bridge:latest
+    # build: .   # to build from a checkout instead of pulling the image
+    ports:
+      - "8080:8080"
+    volumes:
+      - plamo-models:/models
+    environment:
+      # --- model ---
+      PLAMO_LT_MODEL_SIZE: "0.8b"        # 0.8b | 2b | 8b
+      PLAMO_LT_MODEL_QUANT: "Q4_K_M"
+      # --- resources (co-hosted example: half the cores, memory guard) ---
+      PLAMO_LT_THREADS: "2"
+      PLAMO_LT_CONTEXT_TOKENS: "8192"
+      # --- API keys and limits (LibreTranslate-compatible semantics) ---
+      # PLAMO_LT_API_KEYS: "key1,key2"
+      # PLAMO_LT_REQUIRE_API_KEY: "1"
+      PLAMO_LT_CHAR_LIMIT: "10000"       # without a key; -1 = no limit
+      # PLAMO_LT_REQ_LIMIT: "60"         # requests/minute without a key
+    # Resource guardrails for co-hosting; adjust to your machine.
+    mem_limit: 2g
+    # cpus: 2.0
+    restart: unless-stopped
+
+volumes:
+  plamo-models:

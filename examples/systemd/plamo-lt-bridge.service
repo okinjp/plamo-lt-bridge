@@ -1,0 +1,21 @@
+[Unit]
+Description=plamo-lt-bridge (LibreTranslate-compatible API on PLaMo 3 Translate)
+After=network.target plamo-llama.service
+Requires=plamo-llama.service
+
+[Service]
+Type=simple
+User=plamo-lt
+Group=plamo-lt
+EnvironmentFile=/etc/plamo-lt-bridge/bridge.env
+ExecStart=/usr/local/bin/plamo-lt-bridge
+# systemctl reload sends SIGHUP, which re-reads the API keys file.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=3
+ProtectSystem=strict
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,27 @@
+[Unit]
+Description=llama-server for PLaMo 3 Translate (plamo-lt-bridge backend)
+After=network.target
+
+[Service]
+Type=simple
+User=plamo-lt
+Group=plamo-lt
+# Adjust the model path and thread count to your machine;
+# bench/bench.py prints recommendations for your hardware.
+ExecStart=/opt/llama/llama-server \
+  -m /var/lib/plamo-lt/models/plamo-3-translate-0.8b-Q4_K_M.gguf \
+  -c 8192 --port 18080 --host 127.0.0.1 \
+  --alias plamo-3-translate \
+  --jinja --no-prefill-assistant --parallel 1 -t 2
+Restart=on-failure
+RestartSec=3
+# Guardrail for co-hosting: the process must keep ~400MB resident;
+# below that, generation slows down sharply.
+MemoryMax=1.5G
+ProtectSystem=strict
+ReadWritePaths=/var/lib/plamo-lt
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
