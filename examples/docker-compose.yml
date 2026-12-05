@@ -12,6 +12,10 @@ services:
       - "8080:8080"
     volumes:
       - plamo-models:/models
+      # API keys file directory (holds api-keys.json).  Mount the
+      # directory, not the file itself, so key updates via
+      # "docker compose exec" and hot reload work as expected.
+      - ./keys:/etc/plamo-lt-bridge
     environment:
       # --- model ---
       PLAMO_LT_MODEL_SIZE: "0.8b"        # 0.8b | 2b | 8b
@@ -20,6 +24,7 @@ services:
       PLAMO_LT_THREADS: "2"
       PLAMO_LT_CONTEXT_TOKENS: "8192"
       # --- API keys and limits (LibreTranslate-compatible semantics) ---
+      PLAMO_LT_API_KEYS_FILE: "/etc/plamo-lt-bridge/api-keys.json"
       # PLAMO_LT_API_KEYS: "key1,key2"
       # PLAMO_LT_REQUIRE_API_KEY: "1"
       PLAMO_LT_CHAR_LIMIT: "10000"       # without a key; -1 = no limit

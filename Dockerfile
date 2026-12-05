@@ -25,7 +25,20 @@ RUN set -e; \
     curl -fL --retry 5 -o /tmp/llama.tar.gz \
       "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_VERSION}/${asset}"; \
     tar -xzf /tmp/llama.tar.gz -C /opt/llama --strip-components=1; \
-    rm /tmp/llama.tar.gz
+    rm /tmp/llama.tar.gz; \
+    # Keep only what llama-server needs.  The rest of the bundle
+    # (other tools and their -impl libraries) is about 13 MB and is
+    # removed in the same layer so the image actually shrinks.
+    cd /opt/llama && rm -f \
+      llama llama-batched-bench llama-bench llama-cli llama-completion \
+      llama-connect llama-fit-params llama-gemma3-cli llama-gguf-split \
+      llama-imatrix llama-llava-cli llama-minicpmv-cli llama-mtmd-cli \
+      llama-mtmd-debug llama-perplexity llama-quantize llama-qwen2vl-cli \
+      llama-results llama-tokenize llama-tts ggml-rpc-server \
+      libllama-batched-bench-impl.so* libllama-bench-impl.so* \
+      libllama-cli-impl.so* libllama-completion-impl.so* \
+      libllama-fit-params-impl.so* libllama-perplexity-impl.so* \
+      libllama-quantize-impl.so* libggml-rpc.so*
 
 WORKDIR /app
 COPY pyproject.toml README.md ./

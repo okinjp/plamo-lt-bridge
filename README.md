@@ -108,10 +108,23 @@ LibreTranslate との相違点は次のとおりです。
 | 操作 | 方法 | 再起動 |
 | --- | --- | --- |
 | キーの発行 | `plamo-lt-bridge keygen --keys-file <ファイル>` | 不要 |
+| 既存の LibreTranslate からのキーの移行 | `plamo-lt-bridge keyimport --from-libretranslate <api_keys.db> --keys-file <ファイル>` | 不要 |
 | 制限の変更（キーごと） | `plamo-lt-bridge keyset --keys-file <ファイル> --key <キー>`、または JSON ファイルの直接編集 | 不要 |
 | キーの削除 | `plamo-lt-bridge keydel --keys-file <ファイル> --key <キー>`、または JSON ファイルの直接編集 | 不要 |
 | 制限の変更（全体） | 環境変数の変更 | 必要 |
 | キーファイルの強制リロード | SIGHUP | ― |
+
+`keyimport` は、LibreTranslate のキーデータベース（api_keys.db）からキーと制限を取り込みます。同じキーが移行先にある場合は移行元の値で上書きし、それ以外のキーはそのまま残ります。データベースで char_limit が NULL のキーと、req_limit が 0 以下のキーは、キーごとの制限なしとして取り込みます。`--dry-run` を付けると、書き込まずに取り込み内容を表示します。
+
+Docker では、api_keys.db のあるディレクトリで次のコマンドを実行すると、compose のマウント先（keys ディレクトリ）に移行できます。
+
+```bash
+mkdir -p keys
+docker run --rm --user "$(id -u):$(id -g)" --entrypoint plamo-lt-bridge \
+  -v "$PWD:/work" ghcr.io/okinjp/plamo-lt-bridge:latest \
+  keyimport --from-libretranslate /work/api_keys.db \
+            --keys-file /work/keys/api-keys.json
+```
 
 キーファイルの変更は、ファイルの更新時刻で検知して自動で読み直します。
 反映されない場合、以下のコマンドで即時反映できます。

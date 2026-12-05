@@ -286,6 +286,64 @@ class ReloadTest(unittest.TestCase):
         self.assertNotIn("keyone", cfg.api_keys)
 
 
+class KeyImportTest(unittest.TestCase):
+    def _make_db(self, rows, with_char_limit=True):
+        import sqlite3
+        import tempfile
+
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        conn = sqlite3.connect(path)
+        if with_char_limit:
+            conn.execute(
+                'CREATE TABLE api_keys ("api_key" TEXT NOT NULL,'
+                ' "req_limit" INTEGER NOT NULL,'
+                ' "char_limit" INTEGER DEFAULT NULL,'
+                ' PRIMARY KEY("api_key"))')
+            conn.executemany("INSERT INTO api_keys VALUES (?, ?, ?)", rows)
+        else:
+            conn.execute(
+                'CREATE TABLE api_keys ("api_key" TEXT NOT NULL,'
+                ' "req_limit" INTEGER NOT NULL, PRIMARY KEY("api_key"))')
+            conn.executemany("INSERT INTO api_keys VALUES (?, ?)", rows)
+        conn.commit()
+        conn.close()
+        return path
+
+    def test_import_current_schema(self):
+        from plamo_lt_bridge.__main__ import read_libretranslate_keys
+
+        path = self._make_db([
+            ("key-full", 60, 10000),
+            ("key-nolimits", 0, None),
+            ("key-reqonly", 30, None),
+        ])
+        got = read_libretranslate_keys(path)
+        self.assertEqual(got["key-full"],
+                         {"req_limit": 60, "char_limit": 10000})
+        self.assertEqual(got["key-nolimits"], {})
+        self.assertEqual(got["key-reqonly"], {"req_limit": 30})
+
+    def test_import_legacy_schema_without_char_limit(self):
+        from plamo_lt_bridge.__main__ import read_libretranslate_keys
+
+        path = self._make_db([("old-key", 45)], with_char_limit=False)
+        self.assertEqual(read_libretranslate_keys(path),
+                         {"old-key": {"req_limit": 45}})
+
+    def test_import_missing_table(self):
+        import sqlite3
+        import tempfile
+
+        from plamo_lt_bridge.__main__ import read_libretranslate_keys
+
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        sqlite3.connect(path).close()
+        with self.assertRaises(ValueError):
+            read_libretranslate_keys(path)
+
+
 class DetectTest(unittest.TestCase):
     def test_japanese(self):
         self.assertEqual(detect_mod.detect("今日はいい天気ですね")[0], "ja")
