@@ -16,7 +16,9 @@ updates:
   # Base image (python:3.12-slim).  Major updates are left alone;
   # the llama.cpp version pinned in the Dockerfile is tracked by
   # the llama-update workflow instead, since Dependabot cannot
-  # see build args.
+  # see build args.  Python minor bumps (3.12 -> 3.13) count as
+  # minor to Dependabot but are treated as manual here; patch
+  # updates of the floating tag arrive via the weekly rebuild.
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -25,11 +27,18 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
 
   # The bridge itself has no runtime dependencies; this covers the
-  # optional fasttext extra in pyproject.toml.
+  # optional fasttext extra in pyproject.toml.  The numpy<2 cap is
+  # deliberate (fastText 0.9.3 breaks on numpy 2), so major bumps
+  # of numpy are ignored.
   - package-ecosystem: pip
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "numpy"
+        update-types: ["version-update:semver-major"]

@@ -34,7 +34,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           current="$(grep -oP 'ARG LLAMA_VERSION=\K[^ ]+' Dockerfile)"
-          latest="$(gh api repos/ggml-org/llama.cpp/releases/latest --jq .tag_name)"
+          # The bNNNN releases are marked as prereleases, so
+          # /releases/latest points at a different (semver) series.
+          # Pick the newest bNNNN tag from the release list instead.
+          latest="$(gh api 'repos/ggml-org/llama.cpp/releases?per_page=30' \
+            --jq '[.[].tag_name | select(test("^b[0-9]+$"))]
+                  | max_by(.[1:] | tonumber)')"
           echo "current=$current latest=$latest"
           echo "current=$current" >> "$GITHUB_OUTPUT"
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
