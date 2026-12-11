@@ -6,7 +6,7 @@
 # language-identification model.  The final stage is the -small image
 # plus those two artifacts; nothing else changes.
 ARG BASE=ghcr.io/okinjp/plamo-lt-bridge:latest-small
-FROM python:3.12-slim AS ftbuild
+FROM python:3.13-slim AS ftbuild
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends g++ curl ca-certificates \

@@ -5,7 +5,7 @@
 # the image (size, and the PLaMo Community License): the entrypoint
 # downloads it from the official Hugging Face repository on first start
 # and keeps it in the /models volume.
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 ARG LLAMA_VERSION=b12898
 
