@@ -27,13 +27,13 @@ jobs:
         with:
           driver: docker
       - name: Build small image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
           tags: plamo-lt-bridge:ci-small
       - name: Build standard image on top of it (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.fasttext
