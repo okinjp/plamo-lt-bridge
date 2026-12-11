@@ -104,7 +104,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
       - name: Download small digest
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: digests-small-${{ matrix.arch }}
           path: /tmp/small-digest
@@ -151,7 +151,7 @@ jobs:
       packages: write
     steps:
       - name: Download digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: digests-small-*
           path: /tmp/digests
@@ -184,7 +184,7 @@ jobs:
       packages: write
     steps:
       - name: Download digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: digests-full-*
           path: /tmp/digests
