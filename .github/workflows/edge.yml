@@ -17,8 +17,10 @@ on:
     - cron: "17 19 * * *" # daily 04:17 JST
   workflow_dispatch:
 
+# One group per event type, so a pull_request run (which usually
+# skips) cannot cancel a push build that is publishing edge.
 concurrency:
-  group: edge
+  group: edge-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
