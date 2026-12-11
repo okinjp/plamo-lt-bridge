@@ -12,7 +12,7 @@ license = { text = "MIT" }
 dependencies = []
 
 [project.optional-dependencies]
-fasttext = ["fasttext", "numpy<2"]
+fasttext = ["fasttext", "numpy<3"]
 
 [project.scripts]
 plamo-lt-bridge = "plamo_lt_bridge.__main__:main"
