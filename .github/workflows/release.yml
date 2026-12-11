@@ -1,11 +1,8 @@
 name: Release image
 
 # Push a version tag (e.g. v0.3.0) to build and publish the images to
-# GHCR.  Two flavors are published: the standard image (fastText
-# bundled) and the -small image (no fastText).  Each flavor is built
-# per architecture on native runners, pushed by digest, and merged
-# into a multi-arch manifest.  The standard image is built on top of
-# the -small image of the same release (by digest).
+# GHCR under the version tag (and latest / latest-small for
+# non-prereleases).  The build itself lives in build-image.yml.
 # workflow_dispatch with a tag input is the fallback for tags created
 # through the API, which do not fire push events.
 on:
@@ -18,212 +15,56 @@ on:
         required: true
 
 jobs:
-  test:
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      tags-small: ${{ steps.plan.outputs.tags-small }}
+      tags-full: ${{ steps.plan.outputs.tags-full }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Unit tests
-        run: python -m unittest discover -s tests -v
-
-  build-small:
-    needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux/amd64
-            arch: amd64
-            runner: ubuntu-latest
-          - platform: linux/arm64
-            arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - uses: docker/setup-buildx-action@v3
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push by digest (small)
-        id: build
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile
-          platforms: ${{ matrix.platform }}
-          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
-      - name: Export digest
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          mkdir -p /tmp/digests
-          touch "/tmp/digests/${DIGEST#sha256:}"
-      - name: Upload digest
-        uses: actions/upload-artifact@v4
-        with:
-          name: digests-small-${{ matrix.arch }}
-          path: /tmp/digests/*
-          if-no-files-found: error
-          retention-days: 1
-
-  build-full:
-    needs: build-small
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux/amd64
-            arch: amd64
-            runner: ubuntu-latest
-          - platform: linux/arm64
-            arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - name: Download small digest
-        uses: actions/download-artifact@v4
-        with:
-          name: digests-small-${{ matrix.arch }}
-          path: /tmp/small-digest
-      - name: Resolve base image
-        id: base
-        run: |
-          digest="$(ls /tmp/small-digest)"
-          echo "image=ghcr.io/${{ github.repository }}@sha256:${digest}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push by digest (standard, on the small image)
-        id: build
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile.fasttext
-          platforms: ${{ matrix.platform }}
-          build-args: |
-            BASE=${{ steps.base.outputs.image }}
-          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
-      - name: Export digest
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          mkdir -p /tmp/digests
-          touch "/tmp/digests/${DIGEST#sha256:}"
-      - name: Upload digest
-        uses: actions/upload-artifact@v4
-        with:
-          name: digests-full-${{ matrix.arch }}
-          path: /tmp/digests/*
-          if-no-files-found: error
-          retention-days: 1
-
-  merge-small:
-    needs: build-small
-    runs-on: ubuntu-latest
-    permissions:
-      packages: write
-    steps:
-      - name: Download digests
-        uses: actions/download-artifact@v4
-        with:
-          pattern: digests-small-*
-          path: /tmp/digests
-          merge-multiple: true
       - name: Resolve tags
-        id: tags
+        id: plan
         run: |
-          ref="${{ inputs.tag || github.ref_name }}"
-          version="${ref#v}"
-          tags="-t ghcr.io/${{ github.repository }}:${version}-small"
+          tag="${{ inputs.tag || github.ref_name }}"
+          version="${tag#v}"
+          tags_small="${version}-small"
+          tags_full="${version}"
           case "$version" in
             *-*) ;;
-            *) tags="$tags -t ghcr.io/${{ github.repository }}:latest-small" ;;
+            *)
+              tags_small="$tags_small latest-small"
+              tags_full="$tags_full latest"
+              ;;
           esac
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Create and push manifest (small)
-        working-directory: /tmp/digests
-        run: |
-          docker buildx imagetools create ${{ steps.tags.outputs.tags }} \
-            $(printf 'ghcr.io/${{ github.repository }}@sha256:%s ' *)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "tags-small=$tags_small" >> "$GITHUB_OUTPUT"
+          echo "tags-full=$tags_full" >> "$GITHUB_OUTPUT"
 
-  merge-full:
-    needs: build-full
-    runs-on: ubuntu-latest
+  build:
+    needs: plan
     permissions:
+      contents: read
       packages: write
-    steps:
-      - name: Download digests
-        uses: actions/download-artifact@v4
-        with:
-          pattern: digests-full-*
-          path: /tmp/digests
-          merge-multiple: true
-      - name: Resolve tags
-        id: tags
-        run: |
-          ref="${{ inputs.tag || github.ref_name }}"
-          version="${ref#v}"
-          tags="-t ghcr.io/${{ github.repository }}:${version}"
-          case "$version" in
-            *-*) ;;
-            *) tags="$tags -t ghcr.io/${{ github.repository }}:latest" ;;
-          esac
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Create and push manifest (standard)
-        working-directory: /tmp/digests
-        run: |
-          docker buildx imagetools create ${{ steps.tags.outputs.tags }} \
-            $(printf 'ghcr.io/${{ github.repository }}@sha256:%s ' *)
+    uses: ./.github/workflows/build-image.yml
+    with:
+      ref: ${{ needs.plan.outputs.tag }}
+      tags-small: ${{ needs.plan.outputs.tags-small }}
+      tags-full: ${{ needs.plan.outputs.tags-full }}
 
   release:
-    needs: [merge-small, merge-full]
+    needs: [plan, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write # for the GitHub Release
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.plan.outputs.tag }}
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag="${{ inputs.tag || github.ref_name }}"
+          tag="${{ needs.plan.outputs.tag }}"
           gh release create "$tag" \
             --title "$tag" \
             --generate-notes \

@@ -1,0 +1,42 @@
+name: Weekly latest rebuild
+
+# Rebuild the newest release tag once a week and republish only
+# latest / latest-small, so base-image patch updates (python:3.12-slim
+# and its apt packages) reach latest without a new release.  The
+# version tags themselves are never overwritten.
+on:
+  schedule:
+    - cron: "23 18 * * 0" # Monday 03:23 JST
+  workflow_dispatch:
+
+concurrency:
+  group: weekly-rebuild
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - name: Find newest release tag
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)"
+          echo "newest release: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-image.yml
+    with:
+      ref: ${{ needs.plan.outputs.tag }}
+      tags-small: latest-small
+      tags-full: latest

@@ -1,0 +1,34 @@
+name: Edge image
+
+# Publish edge / edge-small from main, so dependency updates that
+# land through auto-merged pull requests reach an image without
+# waiting for a release.  latest keeps meaning "newest release".
+#
+# Merges performed with the workflow GITHUB_TOKEN (auto-merge) do not
+# fire push events, so the daily schedule is the backstop that picks
+# those up; the pull_request trigger covers merges that do fire.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [closed]
+    branches: [main]
+  schedule:
+    - cron: "17 19 * * *" # daily 04:17 JST
+  workflow_dispatch:
+
+concurrency:
+  group: edge
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-image.yml
+    with:
+      ref: main
+      tags-small: edge-small
+      tags-full: edge

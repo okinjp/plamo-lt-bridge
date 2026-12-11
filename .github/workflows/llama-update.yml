@@ -1,0 +1,86 @@
+name: llama.cpp update
+
+# Dependabot cannot see the LLAMA_VERSION build arg, so this workflow
+# fills the gap: once a week it checks the newest llama.cpp release
+# and, when it is newer than the pin (and ships both Linux assets the
+# Dockerfile downloads), opens a PR that bumps the pin.  The PR is
+# auto-merged once CI passes; CI is dispatched explicitly because
+# pull requests created with the workflow GITHUB_TOKEN do not trigger
+# workflows on their own.
+on:
+  schedule:
+    - cron: "41 18 * * 1" # Tuesday 03:41 JST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: llama-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Check for a newer llama.cpp release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          current="$(grep -oP 'ARG LLAMA_VERSION=\K[^ ]+' Dockerfile)"
+          latest="$(gh api repos/ggml-org/llama.cpp/releases/latest --jq .tag_name)"
+          echo "current=$current latest=$latest"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ "${latest#b}" -le "${current#b}" ] 2>/dev/null; then
+            echo "already up to date"
+            echo "update=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          assets="$(gh api "repos/ggml-org/llama.cpp/releases/tags/$latest" \
+            --jq '.assets[].name')"
+          for asset in "llama-${latest}-bin-ubuntu-x64.tar.gz" \
+                       "llama-${latest}-bin-ubuntu-arm64.tar.gz"; do
+            if ! grep -qx "$asset" <<<"$assets"; then
+              echo "release $latest has no $asset yet; skipping"
+              echo "update=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          branch="llama-update-$latest"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          if gh api "repos/${{ github.repository }}/branches/$branch" \
+               >/dev/null 2>&1; then
+            echo "branch $branch already exists; skipping"
+            echo "update=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "update=true" >> "$GITHUB_OUTPUT"
+      - name: Open the bump pull request
+        if: steps.check.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT: ${{ steps.check.outputs.current }}
+          LATEST: ${{ steps.check.outputs.latest }}
+          BRANCH: ${{ steps.check.outputs.branch }}
+        run: |
+          sed -i "s/^ARG LLAMA_VERSION=.*/ARG LLAMA_VERSION=$LATEST/" Dockerfile
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add Dockerfile
+          git commit -m "Update llama.cpp to $LATEST"
+          git push origin "$BRANCH"
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "Update llama.cpp to $LATEST" \
+            --body "Bumps the pinned llama.cpp from $CURRENT to $LATEST. CI is dispatched on this branch explicitly (token-created PRs do not trigger it), and the PR auto-merges once the required checks pass."
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh pr merge "$BRANCH" --auto --squash

@@ -1,0 +1,35 @@
+version: 2
+updates:
+  # Workflow actions: minor/patch updates are grouped into one PR
+  # (auto-merged once CI passes); majors arrive individually and
+  # wait for a human.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # Base image (python:3.12-slim).  Major updates are left alone;
+  # the llama.cpp version pinned in the Dockerfile is tracked by
+  # the llama-update workflow instead, since Dependabot cannot
+  # see build args.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The bridge itself has no runtime dependencies; this covers the
+  # optional fasttext extra in pyproject.toml.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
