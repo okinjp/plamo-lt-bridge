@@ -206,3 +206,4 @@ docker compose run --rm --entrypoint python3 plamo-lt-bridge /app/bench.py \
 モデルはこのリポジトリおよび Docker イメージには含まれていません。利用者が公式配布元から取得する形式です。詳細は PFN のライセンス本文を確認してください。
 
 llama.cpp は MIT ライセンスで、別途配布されているバイナリを使用します。
+
