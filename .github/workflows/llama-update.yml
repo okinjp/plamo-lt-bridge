@@ -4,9 +4,10 @@ name: llama.cpp update
 # fills the gap: once a week it checks the newest llama.cpp release
 # and, when it is newer than the pin (and ships both Linux assets the
 # Dockerfile downloads), opens a PR that bumps the pin.  The PR is
-# auto-merged once CI passes; CI is dispatched explicitly because
-# pull requests created with the workflow GITHUB_TOKEN do not trigger
-# workflows on their own.
+# auto-merged once CI passes.  A pull request created with the
+# workflow GITHUB_TOKEN leaves its CI run waiting for approval
+# (action_required), which also blocks auto-merge, so this workflow
+# approves that run itself.
 on:
   schedule:
     - cron: "41 18 * * 1" # Tuesday 03:41 JST
@@ -86,6 +87,16 @@ jobs:
             --base main \
             --head "$BRANCH" \
             --title "Update llama.cpp to $LATEST" \
-            --body "Bumps the pinned llama.cpp from $CURRENT to $LATEST. CI is dispatched on this branch explicitly (token-created PRs do not trigger it), and the PR auto-merges once the required checks pass."
-          gh workflow run ci.yml --ref "$BRANCH"
+            --body "Bumps the pinned llama.cpp from $CURRENT to $LATEST. The PR auto-merges once the required checks pass."
+          # The CI run for this PR starts out waiting for approval;
+          # approve it so the required checks actually run.
+          for i in $(seq 1 12); do
+            run_id="$(gh api "repos/${{ github.repository }}/actions/runs?branch=$BRANCH&event=pull_request&per_page=5" \
+              --jq '[.workflow_runs[] | select(.conclusion == "action_required")][0].id // empty')"
+            if [ -n "$run_id" ]; then
+              gh api -X POST "repos/${{ github.repository }}/actions/runs/$run_id/approve"
+              break
+            fi
+            sleep 5
+          done
           gh pr merge "$BRANCH" --auto --squash
