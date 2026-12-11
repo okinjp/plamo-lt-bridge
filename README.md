@@ -207,3 +207,4 @@ docker compose run --rm --entrypoint python3 plamo-lt-bridge /app/bench.py \
 
 llama.cpp は MIT ライセンスで、別途配布されているバイナリを使用します。
 
+
