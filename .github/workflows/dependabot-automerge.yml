@@ -1,28 +1,9 @@
 name: Dependabot auto-merge
 
-# Enable auto-merge on Dependabot pull requests that are not major
-# updates; branch protection holds the merge until the required CI
-# checks (test, docker-build) pass.  Major updates wait for a human.
-#
-# pull_request_target is used so the workflow token can write (runs
-# triggered by Dependabot otherwise get a read-only token).  The PR
-# head is never checked out, so no untrusted code runs here.
 on: pull_request_target
-
-permissions:
-  contents: write
-  pull-requests: write
 
 jobs:
   automerge:
-    if: ${{ github.actor == 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@v3
-      - name: Enable auto-merge for non-major updates
-        if: ${{ steps.metadata.outputs.update-type != 'version-update:semver-major' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr merge --auto --squash "${{ github.event.pull_request.html_url }}"
+      - run: echo probe
