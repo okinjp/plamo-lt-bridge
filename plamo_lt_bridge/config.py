@@ -16,6 +16,14 @@ an operator moving from LibreTranslate finds familiar knobs:
   PLAMO_LT_REQ_LIMIT                requests per minute without a key (-1 = none)
   PLAMO_LT_QUEUE_MAX                max queued requests before 503 (default 8)
   PLAMO_LT_TIMEOUT                  per-request timeout seconds (default 180)
+  PLAMO_LT_CACHE_TTL                seconds to keep a translation result
+                                    for identical repeat requests
+                                    (default 0 = off; results are kept in
+                                    memory only)
+  PLAMO_LT_CACHE_MAX                max cached results (default 1024)
+  PLAMO_LT_DEDUP                    merge simultaneous identical requests
+                                    into one translation (default on;
+                                    0 = off)
   PLAMO_LT_FRONTEND_TIMEOUT         value reported in /frontend/settings
   PLAMO_LT_FASTTEXT_MODEL           path to lid.176.ftz (optional)
   PLAMO_LT_FASTTEXT_BIN             path to the fasttext CLI binary
@@ -96,6 +104,9 @@ class Config:
     timeout: int = 180
     frontend_timeout: int = 500
     keepalive_interval: float = 4.0
+    cache_ttl: float = 0.0
+    cache_max: int = 1024
+    dedup: bool = True
 
     @classmethod
     def from_env(cls):
@@ -113,6 +124,9 @@ class Config:
             timeout=_int_env("PLAMO_LT_TIMEOUT", 180),
             frontend_timeout=_int_env("PLAMO_LT_FRONTEND_TIMEOUT", 500),
             keepalive_interval=_float_env("PLAMO_LT_KEEPALIVE_INTERVAL", 4.0),
+            cache_ttl=_float_env("PLAMO_LT_CACHE_TTL", 0.0),
+            cache_max=_int_env("PLAMO_LT_CACHE_MAX", 1024),
+            dedup=_bool_env("PLAMO_LT_DEDUP", True),
         )
         env_keys = {}
         raw = os.environ.get("PLAMO_LT_API_KEYS", "")

@@ -46,15 +46,16 @@ class FakeClient:
         return True
 
 
-def start_server(cfg):
+def start_server(cfg, translator=None):
     bridge = Bridge.__new__(Bridge)
     bridge.cfg = cfg
     bridge.client = FakeClient()
-    bridge.translator = FakeTranslator()
-    from plamo_lt_bridge.app import InferenceGate, RateLimiter
+    bridge.translator = translator or FakeTranslator()
+    from plamo_lt_bridge.app import InferenceGate, RateLimiter, ResultCache
 
     bridge.limiter = RateLimiter()
     bridge.gate = InferenceGate(cfg.queue_max)
+    bridge.cache = ResultCache(cfg.cache_ttl, cfg.cache_max, cfg.dedup)
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, server.server_address[1]
@@ -207,17 +208,7 @@ class KeepaliveTest(unittest.TestCase):
 
         cfg = Config()
         cfg.keepalive_interval = 0.2
-        bridge = Bridge.__new__(Bridge)
-        bridge.cfg = cfg
-        bridge.client = FakeClient()
-        bridge.translator = SlowTranslator()
-        from plamo_lt_bridge.app import InferenceGate, RateLimiter
-
-        bridge.limiter = RateLimiter()
-        bridge.gate = InferenceGate(cfg.queue_max)
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge))
-        cls.port = cls.server.server_address[1]
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.server, cls.port = start_server(cfg, SlowTranslator())
 
     @classmethod
     def tearDownClass(cls):
@@ -528,6 +519,127 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(
             detect_mod.detect("Это небольшой тест для определения языка")[0], "ru"
         )
+
+
+class CountingTranslator(FakeTranslator):
+    def __init__(self):
+        self.calls = 0
+        self._lock = threading.Lock()
+        self.block = None  # optional Event: translate waits for it
+        self.fail_next = False
+
+    def translate(self, text, source, target):
+        with self._lock:
+            self.calls += 1
+            fail = self.fail_next
+            self.fail_next = False
+        if self.block is not None:
+            self.block.wait(10)
+        if fail:
+            from plamo_lt_bridge.engine import EngineError
+
+            raise EngineError("boom")
+        return super().translate(text, source, target)
+
+
+class CacheTest(unittest.TestCase):
+    def run_server(self, cfg, translator):
+        server, port = start_server(cfg, translator)
+        self.addCleanup(server.shutdown)
+        return port
+
+    def translate(self, port, q="こんにちは世界", target="en"):
+        return call(
+            port,
+            "POST",
+            "/translate",
+            {"q": q, "source": "ja", "target": target},
+        )
+
+    def test_cache_hit_skips_translation(self):
+        translator = CountingTranslator()
+        cfg = Config()
+        cfg.cache_ttl = 60
+        port = self.run_server(cfg, translator)
+        self.assertEqual(self.translate(port)[0], 200)
+        self.assertEqual(self.translate(port)[0], 200)
+        self.assertEqual(translator.calls, 1)
+        # A different target is a different entry.
+        self.assertEqual(self.translate(port, target="ko")[0], 200)
+        self.assertEqual(translator.calls, 2)
+
+    def test_cache_off_by_default(self):
+        translator = CountingTranslator()
+        port = self.run_server(Config(), translator)
+        self.translate(port)
+        self.translate(port)
+        self.assertEqual(translator.calls, 2)
+
+    def test_cache_expires(self):
+        translator = CountingTranslator()
+        cfg = Config()
+        cfg.cache_ttl = 0.2
+        port = self.run_server(cfg, translator)
+        self.translate(port)
+        import time
+
+        time.sleep(0.3)
+        self.translate(port)
+        self.assertEqual(translator.calls, 2)
+
+    def test_errors_are_not_cached(self):
+        translator = CountingTranslator()
+        translator.fail_next = True
+        cfg = Config()
+        cfg.cache_ttl = 60
+        port = self.run_server(cfg, translator)
+        self.assertEqual(self.translate(port)[0], 500)
+        self.assertEqual(self.translate(port)[0], 200)
+        self.assertEqual(translator.calls, 2)
+
+    def test_dedup_coalesces_concurrent_requests(self):
+        translator = CountingTranslator()
+        translator.block = threading.Event()
+        port = self.run_server(Config(), translator)  # dedup on, cache off
+        results = []
+
+        def ask():
+            results.append(self.translate(port))
+
+        threads = [threading.Thread(target=ask) for _ in range(4)]
+        for t in threads:
+            t.start()
+        import time
+
+        time.sleep(0.5)  # let all four arrive while the first translates
+        translator.block.set()
+        for t in threads:
+            t.join(10)
+        self.assertEqual([r[0] for r in results], [200] * 4)
+        self.assertEqual(translator.calls, 1)
+
+    def test_dedup_can_be_disabled(self):
+        translator = CountingTranslator()
+        translator.block = threading.Event()
+        cfg = Config()
+        cfg.dedup = False
+        port = self.run_server(cfg, translator)
+        results = []
+
+        def ask():
+            results.append(self.translate(port))
+
+        threads = [threading.Thread(target=ask) for _ in range(2)]
+        for t in threads:
+            t.start()
+        import time
+
+        time.sleep(0.5)
+        translator.block.set()
+        for t in threads:
+            t.join(10)
+        self.assertEqual([r[0] for r in results], [200] * 2)
+        self.assertEqual(translator.calls, 2)
 
 
 class LanguageCodeTest(unittest.TestCase):

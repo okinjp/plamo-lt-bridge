@@ -6,13 +6,14 @@ parameters and limit violations use its exact message formats, an invalid
 API key is a 403, rate limiting is a 429 "Slowdown: ..." and
 ``detectedLanguage`` is only present when ``source=auto``.
 """
+import hashlib
 import json
 import os
 import signal
 import threading
 import time
 import urllib.parse
-from collections import deque
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import detect as detect_mod
@@ -79,6 +80,95 @@ class InferenceGate:
         return False
 
 
+class _Flight:
+    """One in-progress translation that identical requests can wait on."""
+
+    __slots__ = ("done", "result", "error")
+
+    def __init__(self):
+        self.done = threading.Event()
+        self.result = None
+        self.error = None
+
+
+class ResultCache:
+    """Short-lived result cache plus in-flight request coalescing.
+
+    When many clients ask for the same public post at once, translating
+    it once and sharing the result keeps the serial queue free for
+    other texts.  Coalescing (dedup) retains nothing after the
+    translation finishes.  The TTL cache keeps results in memory for
+    a few minutes at most; it is off unless the operator enables it,
+    because the bridge cannot tell public text from private text.
+    Errors are never cached or shared beyond the waiting requests.
+    """
+
+    def __init__(self, ttl, max_entries, dedup):
+        self.ttl = max(0.0, ttl)
+        self.max_entries = max(1, max_entries)
+        self.dedup = dedup
+        self._lock = threading.Lock()
+        self._entries = OrderedDict()  # key -> (expires_at, result)
+        self._flights = {}  # key -> _Flight
+
+    @property
+    def enabled(self):
+        return self.ttl > 0 or self.dedup
+
+    @staticmethod
+    def key(text, source, target, fmt):
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return (source, target, fmt, digest)
+
+    def run(self, key, produce):
+        """Return produce()'s result, sharing work for identical keys."""
+        if not self.enabled:
+            return produce()
+        now = time.monotonic()
+        with self._lock:
+            if self.ttl > 0:
+                entry = self._entries.get(key)
+                if entry is not None:
+                    expires_at, result = entry
+                    if expires_at > now:
+                        self._entries.move_to_end(key)
+                        return result
+                    del self._entries[key]
+            flight = self._flights.get(key) if self.dedup else None
+            if flight is None:
+                flight = _Flight()
+                if self.dedup:
+                    self._flights[key] = flight
+                owner = True
+            else:
+                owner = False
+        if not owner:
+            flight.done.wait()
+            if flight.error is not None:
+                raise flight.error
+            return flight.result
+        try:
+            result = produce()
+        except BaseException as e:
+            flight.error = e
+            raise
+        else:
+            flight.result = result
+            if self.ttl > 0:
+                with self._lock:
+                    self._entries[key] = (time.monotonic() + self.ttl, result)
+                    self._entries.move_to_end(key)
+                    while len(self._entries) > self.max_entries:
+                        self._entries.popitem(last=False)
+            return result
+        finally:
+            if self.dedup:
+                with self._lock:
+                    if self._flights.get(key) is flight:
+                        del self._flights[key]
+            flight.done.set()
+
+
 class Bridge:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -86,6 +176,7 @@ class Bridge:
         self.translator = Translator(self.client, context_tokens=cfg.context_tokens)
         self.limiter = RateLimiter()
         self.gate = InferenceGate(cfg.queue_max)
+        self.cache = ResultCache(cfg.cache_ttl, cfg.cache_max, cfg.dedup)
         self._keys_lock = threading.Lock()
         self._keys_mtime = None
         if cfg.api_keys_file:
@@ -221,21 +312,28 @@ class Bridge:
             if source == target:
                 results.append(text)
                 continue
-            with self.gate:
-                if fmt == "html":
-                    out = self.translator.translate_html(
-                        text, to_plamo(source), to_plamo(target)
-                    )
-                else:
-                    out = self.translator.translate(
-                        text, to_plamo(source), to_plamo(target)
-                    )
-            results.append(out)
+            results.append(self._translate_cached(text, source, target, fmt))
 
         result = {"translatedText": results if batch else results[0]}
         if source_auto:
             result["detectedLanguage"] = detected_list if batch else detected_list[0]
         return result
+
+    def _translate_cached(self, text, source, target, fmt):
+        def produce():
+            with self.gate:
+                if fmt == "html":
+                    return self.translator.translate_html(
+                        text, to_plamo(source), to_plamo(target)
+                    )
+                return self.translator.translate(
+                    text, to_plamo(source), to_plamo(target)
+                )
+
+        if not self.cache.enabled:
+            return produce()
+        key = ResultCache.key(text, source, target, fmt)
+        return self.cache.run(key, produce)
 
 
 def make_handler(bridge: Bridge):
