@@ -7,7 +7,7 @@
 # and keeps it in the /models volume.
 FROM python:3.12-slim
 
-ARG LLAMA_VERSION=b13588
+ARG LLAMA_VERSION=b13792
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates libgomp1 \
